@@ -1,0 +1,46 @@
+name: Sync site content
+
+# Refreshes public/data from sspworld.com and publishes it on GitHub Pages.
+# The app reads https://<owner>.github.io/<repo>/data (see README, DATA_BASE_URL).
+on:
+  schedule:
+    - cron: '17 */6 * * *'   # every 6 hours
+  workflow_dispatch:          # manual run button in the Actions tab
+  push:
+    branches: [main]
+    paths: ['tools/sync/**', '.github/workflows/sync.yml']
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  sync-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Product pages are only re-fetched when a product changed. The previous output is kept in a cache
+      # so a normal run takes seconds; without it every run would download all ~670 product pages.
+      - uses: actions/cache@v4
+        with:
+          path: public/data
+          key: site-data-${{ github.run_id }}
+          restore-keys: site-data-
+      - run: node tools/sync/sync.mjs
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@v4
