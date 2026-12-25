@@ -7,9 +7,10 @@ import 'package:path_provider/path_provider.dart';
 
 import 'models.dart';
 
-/// Where the synced JSON is hosted (output of tools/sync). Empty = use only the bundled seed data.
-/// Set at build time: flutter run --dart-define=DATA_BASE_URL=https://example.com/data
-const kDataBaseUrl = String.fromEnvironment('DATA_BASE_URL');
+/// Where the synced JSON is hosted (output of tools/sync, published to GitHub Pages by .github/workflows/sync.yml).
+/// Override at build time: --dart-define=DATA_BASE_URL=https://example.com/data ; pass an empty value to use only the
+/// bundled seed data.
+const kDataBaseUrl = String.fromEnvironment('DATA_BASE_URL', defaultValue: 'https://akurkcuyan.github.io/ssplightingapp/data');
 
 const _listFiles = [
   'home.json', 'categories.json', 'products.json', 'news.json', 'downloads.json', 'about.json', 'contact.json',

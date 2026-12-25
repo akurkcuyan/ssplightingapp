@@ -35,8 +35,9 @@ The first run fetches every product page (~20 min, polite 0.4 s gaps); later run
 
 ```
 cd app
-flutter run                                              # uses bundled seed data only
-flutter run --dart-define=DATA_BASE_URL=https://HOST/data   # also checks the remote data for updates
+flutter run                                   # checks https://akurkcuyan.github.io/ssplightingapp/data for updates
+flutter run --dart-define=DATA_BASE_URL=      # bundled seed data only
+flutter run --dart-define=DATA_BASE_URL=https://HOST/data   # another data host
 ```
 
 Refresh the bundled seed before a store release: `cp -r public/data/* app/assets/data/`.
