@@ -1,6 +1,11 @@
 // SSP World -> static JSON sync.
-// Pulls content from the WordPress/WooCommerce public APIs and writes compact JSON
+// Pulls content from the WordPress and WooCommerce REST APIs and writes compact JSON
 // files to ../../public/data. The mobile app reads only those files, never the site.
+//
+// Products and categories come from the WooCommerce REST API (wc/v3), which needs a read-only key:
+//   WC_KEY=ck_... WC_SECRET=cs_... node sync.mjs
+// (WooCommerce > Settings > Advanced > REST API > Add key, permission "Read").
+// The public Store API (wc/store/v1) is switched off on the site, so it is not used.
 //
 // Usage: node sync.mjs            (writes public/data)
 //        node sync.mjs --out dir  (custom output dir)
@@ -19,6 +24,15 @@ const UA = 'SSPWorldAppSync/1.0 (+info@sspworld.com)';
 const here = dirname(fileURLToPath(import.meta.url));
 const outArg = process.argv.indexOf('--out');
 const OUT = resolve(outArg > 0 ? process.argv[outArg + 1] : join(here, '../../public/data'));
+const { WC_KEY, WC_SECRET } = process.env;
+if (!WC_KEY || !WC_SECRET) {
+  console.error('WC_KEY and WC_SECRET must be set (WooCommerce read-only REST API key).');
+  process.exit(1);
+}
+// Keys go in the query string: many hosts (LiteSpeed included) drop the Authorization header before PHP sees it.
+// They are removed from every URL that is printed.
+const withKey = (url) => `${url}${url.includes('?') ? '&' : '?'}consumer_key=${WC_KEY}&consumer_secret=${WC_SECRET}`;
+const redact = (s) => s.replaceAll(WC_KEY, 'ck_***').replaceAll(WC_SECRET, 'cs_***');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -29,25 +43,25 @@ async function get(url, { json = true, retries = 3 } = {}) {
         headers: { 'User-Agent': UA, Accept: json ? 'application/json' : 'text/html' },
         signal: AbortSignal.timeout(45_000), // a hung request must not stall the whole sync
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}${res.status < 500 ? ` ${(await res.text()).slice(0, 200)}` : ''}`);
       const body = json ? await res.json() : await res.text();
       await sleep(DELAY_MS);
       return { body, headers: res.headers };
     } catch (e) {
-      if (attempt >= retries) throw new Error(`${url}: ${e.message}`);
+      // 401/403 will not fix itself: fail at once with the reason the site gave.
+      if (attempt >= retries || /^HTTP 40[13]/.test(e.message)) throw new Error(redact(`${url}: ${e.message}`));
       await sleep(2000 * attempt);
     }
   }
 }
 
-async function getAllPages(url, perPage = 100) {
+async function getAllPages(url, { perPage = 100, auth = false } = {}) {
   const sep = url.includes('?') ? '&' : '?';
-  const first = await get(`${url}${sep}per_page=${perPage}&page=1`);
+  const page = (n) => { const u = `${url}${sep}per_page=${perPage}&page=${n}`; return get(auth ? withKey(u) : u); };
+  const first = await page(1);
   const totalPages = Number(first.headers.get('x-wp-totalpages') ?? 1);
   let items = first.body;
-  for (let p = 2; p <= totalPages; p++) {
-    items = items.concat((await get(`${url}${sep}per_page=${perPage}&page=${p}`)).body);
-  }
+  for (let p = 2; p <= totalPages; p++) items = items.concat((await page(p)).body);
   return items;
 }
 
@@ -110,18 +124,28 @@ async function addPageTabs(products) {
 // ---- Products -------------------------------------------------------------
 async function syncProducts() {
   console.log('Products...');
-  const cats = await getAllPages(`${BASE}/wp-json/wc/store/v1/products/categories`);
+  const cats = await getAllPages(`${BASE}/wp-json/wc/v3/products/categories`, { auth: true });
   const categories = cats.map((c) => ({
     id: c.id, name: decode(c.name), slug: c.slug, parent: c.parent, count: c.count,
     image: c.image?.src ?? null,
   }));
   await save('categories.json', categories);
 
-  const raw = await getAllPages(`${BASE}/wp-json/wc/store/v1/products`);
+  // wc/v3 also lists drafts, private and hidden products, which the shop (and the old Store API) never showed.
+  const raw = (await getAllPages(`${BASE}/wp-json/wc/v3/products?status=publish`, { auth: true }))
+    .filter((p) => p.catalog_visibility !== 'hidden');
   // Guard: never publish a near-empty catalogue if the site misbehaves (maintenance page, API off).
   if (raw.length < 100) throw new Error(`Only ${raw.length} products returned, refusing to publish`);
   // The long description (with its pictures) is the post content, which the Store API leaves empty.
   const rest = new Map((await getAllPages(`${BASE}/wp-json/wp/v2/product?_fields=id,modified,content`)).map((r) => [r.id, r]));
+  // wc/v3 gives only the full-size image. Keep the thumbnail URL an earlier sync stored for the same image;
+  // a new image uses the full size until a thumbnail is known.
+  const knownThumbs = new Map();
+  for (const p of raw) {
+    try {
+      for (const i of JSON.parse(await readFile(join(OUT, `product/${p.id}.json`), 'utf8')).images) knownThumbs.set(i.full, i.thumb);
+    } catch {}
+  }
   const products = raw.map((p) => ({
     id: p.id,
     name: decode(p.name),
@@ -131,9 +155,10 @@ async function syncProducts() {
     summary: cleanHtml(p.short_description),
     description: cleanHtml(rest.get(p.id)?.content?.rendered ?? '') || cleanHtml(p.description),
     modified: rest.get(p.id)?.modified ?? null,
-    images: p.images.map((i) => ({ full: i.src, thumb: i.thumbnail })),
+    images: p.images.map((i) => ({ full: i.src, thumb: knownThumbs.get(i.src) ?? i.src })),
     categories: p.categories.map((c) => c.id),
-    attributes: p.attributes.map((a) => ({ name: decode(a.name), terms: a.terms.map((t) => decode(t.name)) })),
+    // Only attributes shown on the product page, as the Store API returned them.
+    attributes: p.attributes.filter((a) => a.visible).map((a) => ({ name: decode(a.name), terms: a.options.map(decode) })),
   }));
   await addPageTabs(products);
   // Split: light list for browsing/search + per-product detail so the app downloads detail on demand.

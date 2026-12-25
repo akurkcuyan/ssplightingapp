@@ -38,6 +38,10 @@ jobs:
           key: site-data-${{ github.run_id }}
           restore-keys: site-data-
       - run: node tools/sync/sync.mjs
+        env:
+          # Read-only WooCommerce REST API key: repo Settings > Secrets and variables > Actions.
+          WC_KEY: ${{ secrets.WC_KEY }}
+          WC_SECRET: ${{ secrets.WC_SECRET }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

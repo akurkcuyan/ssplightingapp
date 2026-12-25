@@ -17,8 +17,13 @@ Images and PDFs still load from sspworld.com (served by Cloudflare, cached on th
 
 ```
 cd tools/sync
-node sync.mjs            # writes ../../public/data, only changed files are rewritten
+WC_KEY=ck_... WC_SECRET=cs_... node sync.mjs   # writes ../../public/data, only changed files are rewritten
 ```
+
+Products and categories come from the WooCommerce REST API, which needs a **read-only** key:
+WordPress admin → WooCommerce → Settings → Advanced → REST API → Add key, permission *Read*.
+For the scheduled sync, store it as repository secrets `WC_KEY` and `WC_SECRET`
+(GitHub repo → Settings → Secrets and variables → Actions). The public Store API is switched off on the site.
 
 Covers 672 products, 33 categories, news, download center files, About and Contact. Each product includes
 the website's tabs: description (with pictures), technical details, user manual, fixtures and media.
