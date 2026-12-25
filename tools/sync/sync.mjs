@@ -139,8 +139,9 @@ async function syncProducts() {
   // The long description (with its pictures) is the post content, which the Store API leaves empty.
   const rest = new Map((await getAllPages(`${BASE}/wp-json/wp/v2/product?_fields=id,modified,content`)).map((r) => [r.id, r]));
   // wc/v3 gives only the full-size image. Keep the thumbnail URL an earlier sync stored for the same image;
-  // a new image uses the full size until a thumbnail is known.
-  const knownThumbs = new Map();
+  // a new image uses the full size until a thumbnail is known. thumbs-seed.json holds the thumbnails the Store API
+  // gave until it was switched off (2026-10), for runs that start without earlier output (empty CI cache).
+  const knownThumbs = new Map(Object.entries(JSON.parse(await readFile(join(here, 'thumbs-seed.json'), 'utf8'))));
   for (const p of raw) {
     try {
       for (const i of JSON.parse(await readFile(join(OUT, `product/${p.id}.json`), 'utf8')).images) knownThumbs.set(i.full, i.thumb);
@@ -196,8 +197,10 @@ async function syncHome(products) {
     if (id && !featured.includes(id)) featured.push(id);
   }
 
-  const applications = [...page.matchAll(/<img[^>]+src="([^"]*application_slider[^"]*)"[\s\S]*?<h4[^>]*>([\s\S]*?)<\/h4>/g)]
-    .map((m) => ({ image: m[1], title: text(m[2]) }));
+  // <div class="app-tile"><img src="/wp-content/uploads/...-509x800.webp"> <div class="app-cap"><span>Indoor</span><b>Live Shows</b></div>
+  const applications = [...page.matchAll(/<img[^>]+src="([^"]*application_slider[^"]*)"[\s\S]*?class="app-cap"[^>]*>([\s\S]*?)<\/div>/g)]
+    .map((m) => ({ image: new URL(m[1], BASE).href, title: text(m[2]) }));
+  if (applications.length === 0) console.warn('  WARNING: no applications found, home page layout changed?');
 
   await save('home.json', { slides, featured, applications });
   console.log(`  ${slides.length} slides, ${featured.length} featured, ${applications.length} applications`);
@@ -243,18 +246,34 @@ async function syncPages() {
 
   if (bySlug['about-us']) await save('about.json', { html: cleanHtml(bySlug['about-us'].content.rendered), text: text(bySlug['about-us'].content.rendered) });
 
-  const c = text(bySlug.contact?.content.rendered ?? '');
-  const start = c.indexOf('Italy Turkey');
-  const end = c.indexOf('Frequently Asked Questions');
+  // One card per office:
+  // <div class="dcard"><div class="dtop"><small>Distributor</small><h3>France</h3></div>
+  //   <p class="daddr">126 Avenue de la Californie<br />Nice, France</p>
+  //   <ul class="dlist"><li><span>WhatsApp</span><a href="https://wa.me/...">...</a></li><li><span>Email</span><a href="mailto:...">...</a></li></ul>
+  //   <a class="dmap" href="https://www.google.com/maps/...">View on map</a></div>
+  const html = bySlug.contact?.content.rendered ?? '';
   const offices = [];
-  if (start >= 0 && end > start) {
-    const block = c.slice(start + 'Italy Turkey'.length, end);
-    for (const m of block.matchAll(/\s*(.+?)\s*Phone:\s*([+\d][\d\s\-+]*\d)\s*Mail:\s*(\S+@\S+)/g)) {
-      offices.push({ address: m[1].trim(), phone: m[2].trim(), email: m[3].trim() });
-    }
+  for (const [card] of html.matchAll(/<div class="dcard[\s\S]*?class="dmap"[^>]*>/g)) {
+    const country = text(card.match(/<h3[^>]*>([\s\S]*?)<\/h3>/)?.[1] ?? '');
+    const lines = (card.match(/class="daddr"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? '').split(/<br\s*\/?>/i).map(text).filter(Boolean);
+    const email = card.match(/href="mailto:([^"]+)"/)?.[1];
+    if (!lines.length || !email) continue;
+    // Address keeps the "street, city, Country" form the app splits on; add the country if the card omits it.
+    let address = lines.join(', ');
+    if (country && !address.endsWith(country)) address += `, ${country}`;
+    offices.push({
+      address,
+      phone: card.match(/href="tel:([^"]+)"/)?.[1] ?? null,
+      whatsapp: card.match(/href="(https:\/\/wa\.me\/[^"]+)"/)?.[1] ?? null,
+      email,
+      map: decode(card.match(/class="dmap"[^>]*href="([^"]+)"|href="([^"]+)"[^>]*class="dmap"/)?.slice(1).find(Boolean) ?? '') || null,
+    });
   }
-  const hours = c.match(/We[’']re open (.+?)(?= Phone:)/)?.[1] ?? null;
-  await save('contact.json', { generalEmail: 'info@sspworld.com', hours, website: BASE, offices });
+  if (offices.length === 0) console.warn('  WARNING: no offices found, contact page layout changed?');
+  const hoursHtml = html.match(/Opening hours<\/div>\s*<div class="v">([\s\S]*?)<\/div>/)?.[1];
+  const hours = hoursHtml ? hoursHtml.split(/<br\s*\/?>/i).map(text).filter(Boolean).join(', ') : null;
+  const whatsapp = html.match(/href="(https:\/\/wa\.me\/[^"]+)"/)?.[1] ?? null;
+  await save('contact.json', { generalEmail: 'info@sspworld.com', hours, whatsapp, website: BASE, offices });
   console.log(`  ${offices.length} offices`);
 }
 

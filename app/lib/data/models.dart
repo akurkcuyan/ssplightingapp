@@ -144,21 +144,28 @@ class HomeData {
 }
 
 class Office {
-  Office(this.address, this.phone, this.email);
+  Office(this.address, this.email, {this.phone, this.whatsapp, this.map});
   final String address;
-  final String phone;
   final String email;
+  // The site may list a phone number, a WhatsApp link or both.
+  final String? phone;
+  final String? whatsapp;
+  final String? map;
 }
 
 class ContactInfo {
-  ContactInfo({required this.generalEmail, this.hours, required this.website, required this.offices});
+  ContactInfo({required this.generalEmail, this.hours, this.whatsapp, required this.website, required this.offices});
   final String generalEmail;
   final String? hours;
+  final String? whatsapp;
   final String website;
   final List<Office> offices;
 
   factory ContactInfo.fromJson(Map<String, dynamic> j) => ContactInfo(
-        generalEmail: j['generalEmail'], hours: j['hours'], website: j['website'],
-        offices: [for (final o in j['offices']) Office(o['address'], o['phone'], o['email'])],
+        generalEmail: j['generalEmail'], hours: j['hours'], whatsapp: j['whatsapp'], website: j['website'],
+        offices: [
+          for (final o in j['offices'])
+            Office(o['address'], o['email'], phone: o['phone'], whatsapp: o['whatsapp'], map: o['map']),
+        ],
       );
 }

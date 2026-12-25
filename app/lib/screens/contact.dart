@@ -112,6 +112,15 @@ class _OfficeCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final where = _split(office.address);
+    final actions = [
+      if (office.phone != null)
+        _Action(Icons.call, 'Call', scheme.primary, () => openUrl('tel:${office.phone!.replaceAll(RegExp(r'[^\d+]'), '')}')),
+      if (office.whatsapp != null)
+        _Action(Icons.chat_outlined, 'WhatsApp', const Color(0xFF1FA855), () => openUrl(office.whatsapp!)),
+      _Action(Icons.mail_outline, 'Email', scheme.secondary, () => openUrl('mailto:${office.email}')),
+      _Action(Icons.map_outlined, 'Map', scheme.tertiary,
+          () => openUrl(office.map ?? 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(office.address)}')),
+    ];
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -136,16 +145,15 @@ class _OfficeCard extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 14),
-          Text(office.phone, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+          if (office.phone != null)
+            Text(office.phone!, style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
           Text(office.email, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
           const SizedBox(height: 14),
           Row(children: [
-            _Action(Icons.call, 'Call', scheme.primary, () => openUrl('tel:${office.phone.replaceAll(RegExp(r'[^\d+]'), '')}')),
-            const SizedBox(width: 8),
-            _Action(Icons.mail_outline, 'Email', scheme.secondary, () => openUrl('mailto:${office.email}')),
-            const SizedBox(width: 8),
-            _Action(Icons.map_outlined, 'Map', scheme.tertiary,
-                () => openUrl('https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(office.address)}')),
+            for (final (i, action) in actions.indexed) ...[
+              if (i > 0) const SizedBox(width: 8),
+              action,
+            ],
           ]),
         ]),
       ),
