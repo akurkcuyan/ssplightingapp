@@ -223,7 +223,11 @@ async function syncNews() {
 async function syncDownloads() {
   console.log('Downloads...');
   const root = (await get(`${BASE}/download-center/`, { json: false })).body;
-  const drawers = [...new Set([...root.matchAll(/drawer=downloads\*([^"'&<]+)/g)].map((m) => decode(m[1])))].sort();
+  // Links look like "drawer=downloads*3_Spec%20Sheets#files"; "*" after the folder name leads to a subfolder (one per
+  // product, already covered by the manuals on the product page), so only top-level folders are used.
+  const drawers = [...new Set([...root.matchAll(/drawer=downloads(?:\*|%2A)([^"'&<#]+)/gi)]
+    .map((m) => decodeURIComponent(m[1].replace(/\+/g, ' ')))
+    .filter((d) => !d.includes('*')))].sort();
   const groups = [];
   for (const drawer of drawers) {
     const html = (await get(`${BASE}/download-center/?drawer=${encodeURIComponent('downloads*' + drawer).replace(/%2A/g, '*')}`, { json: false })).body;
@@ -235,6 +239,11 @@ async function syncDownloads() {
     groups.push({ id: drawer, title: drawer.replace(/^\d+_/, ''), files });
     console.log(`  ${drawer}: ${files.length} files`);
   }
+  // Guard: a changed page layout must not empty the download list in the app.
+  const count = (gs) => gs.reduce((n, g) => n + g.files.length, 0);
+  let before = 0;
+  try { before = count(JSON.parse(await readFile(join(OUT, 'downloads.json'), 'utf8'))); } catch {}
+  if (count(groups) === 0 || count(groups) < before / 2) throw new Error(`only ${count(groups)} files found (${before} before), page layout changed?`);
   await save('downloads.json', groups);
 }
 
@@ -279,11 +288,26 @@ async function syncPages() {
 
 // ---- Run -------------------------------------------------------------------
 const t0 = Date.now();
+// Products must succeed. Any other section may fail (Cloudflare sometimes challenges GitHub's servers with a 403):
+// its files from the previous sync are then published again. Without earlier files the run fails, so the app never gets a gap.
+async function orKeepPrevious(section, files, run) {
+  try {
+    await run();
+  } catch (e) {
+    for (const f of files) {
+      try { JSON.parse(await readFile(join(OUT, f), 'utf8')); } catch { throw e; }
+    }
+    const reason = e.message.replace(/\s+/g, ' ').slice(0, 200);
+    // "::warning::" shows up as an annotation on the GitHub Actions run.
+    console.log(`::warning::${section} not refreshed, previous data kept: ${reason}`);
+  }
+}
+
 const products = await syncProducts();
-await syncHome(products);
-await syncNews();
-await syncDownloads();
-await syncPages();
+await orKeepPrevious('Home', ['home.json'], () => syncHome(products));
+await orKeepPrevious('News', ['news.json'], syncNews);
+await orKeepPrevious('Downloads', ['downloads.json'], syncDownloads);
+await orKeepPrevious('Pages', ['about.json', 'contact.json'], syncPages);
 // Only bump the version stamp when content changed, so apps can skip re-downloading.
 if (stats.written > 0) await save('meta.json', { version: new Date().toISOString() });
 console.log(`Done in ${((Date.now() - t0) / 1000).toFixed(0)}s: ${stats.written} written, ${stats.unchanged} unchanged -> ${OUT}`);
